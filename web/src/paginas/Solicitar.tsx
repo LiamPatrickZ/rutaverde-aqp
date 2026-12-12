@@ -111,7 +111,7 @@ export function Solicitar() {
             <h2>3. ¿Qué día y a qué hora?</h2>
             <div className="dias">
               {dias.map((d) => (
-                <button type="button" key={d} aria-pressed={fecha === d} className={`opcion capital ${fecha === d ? 'elegida' : ''}`} onClick={() => setFecha(d)}>
+                <button type="button" key={d} aria-pressed={fecha === d} className={`opcion ${fecha === d ? 'elegida' : ''}`} onClick={() => setFecha(d)}>
                   {fechaLarga(d)}
                 </button>
               ))}

@@ -16,7 +16,8 @@ const VOLUMEN = { bolsa: 'Una bolsa', saco: 'Un saco', varios_sacos: 'Varios sac
 
 export function fechaLarga(iso: string) {
   const [y, m, d] = iso.split('-').map(Number)
-  return new Date(y, m - 1, d).toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' })
+  const t = new Date(y, m - 1, d).toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' })
+  return t.charAt(0).toUpperCase() + t.slice(1)
 }
 
 /** I-03: mis solicitudes, con su estado, franja y el QR que muestra el vecino al reciclador. */
@@ -65,7 +66,7 @@ export function MisSolicitudes() {
           <li key={s.id_solicitud} className="tarjeta solicitud">
             <div className="solicitud-cabecera">
               <div>
-                <strong className="capital">{fechaLarga(s.fecha_programada)}</strong>
+                <strong>{fechaLarga(s.fecha_programada)}</strong>
                 <div className="detalle">{FRANJA[s.franja]} · {VOLUMEN[s.volumen]}</div>
                 <div className="detalle">
                   {s.solicitud_material.map((m) => m.material?.nombre).filter(Boolean).join(', ')}

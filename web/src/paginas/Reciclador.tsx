@@ -46,6 +46,8 @@ export function Reciclador() {
   const [mensaje, setMensaje] = useState<{ tipo: 'error' | 'ok' | 'info'; texto: string } | null>(null)
   const [generando, setGenerando] = useState(false)
   const [pesando, setPesando] = useState<ParadaHoy | 'escaner' | null>(null)
+  // materiales ya pesados por parada (en la base y en la cola del celular)
+  const [pesados, setPesados] = useState<Record<number, number[]>>({})
 
   const refrescarCola = useCallback(async () => setEnCola(await cola.listar()), [])
 
@@ -54,6 +56,8 @@ export function Reciclador() {
     if (error) {
       const guardada = await leerRuta(hoy)
       setParadas(guardada ?? [])
+      const p = await get<{ fecha: string; mapa: Record<number, number[]> }>('rv_pesados')
+      if (p?.fecha === hoy) setPesados(p.mapa)
       if (!esErrorDeRed(error)) setMensaje({ tipo: 'error', texto: mensajeError(error) })
       return
     }
@@ -63,6 +67,11 @@ export function Reciclador() {
     const conLocal = lista.map((p) => (pendientesLocales.has(p.codigo_qr) ? { ...p, estado_parada: 'atendida' as const } : p))
     setParadas(conLocal)
     await guardarRuta(hoy, conLocal)
+    const { data: entregas } = await supabase.from('entrega').select('id_parada, id_material')
+    const mapa: Record<number, number[]> = {}
+    for (const e of entregas ?? []) (mapa[e.id_parada] ??= []).push(e.id_material)
+    setPesados(mapa)
+    await set('rv_pesados', { fecha: hoy, mapa })
   }, [hoy])
 
   const sincronizar = useCallback(async () => {
@@ -185,6 +194,11 @@ export function Reciclador() {
                     {p.estado_parada === 'atendida' ? '✔ Atendida' : p.estado_parada === 'no_atendida' ? '✖ No atendida' : '● Pendiente'}
                   </div>
                 </div>
+                {p.estado_parada === 'atendida' && (
+                  <div className="parada-acciones">
+                    <button className="boton boton-secundario" onClick={() => setPesando(p)}>＋ Otro material</button>
+                  </div>
+                )}
                 {p.estado_parada === 'pendiente' && (
                   <div className="parada-acciones">
                     <button className="boton" onClick={() => setPesando(p)}>⚖ Pesar</button>
@@ -212,6 +226,10 @@ export function Reciclador() {
           parada={pesando === 'escaner' ? null : pesando}
           paradas={paradas ?? []}
           materiales={materiales}
+          yaPesados={(p) => [
+            ...(pesados[p.id_parada] ?? []),
+            ...enCola.filter((e) => e.estado === 'pendiente' && e.codigo_qr === p.codigo_qr).map((e) => e.id_material),
+          ]}
           onCerrar={() => setPesando(null)}
           onGuardado={async (texto) => {
             setPesando(null)
@@ -237,12 +255,14 @@ function Pesaje({
   parada,
   paradas,
   materiales,
+  yaPesados,
   onCerrar,
   onGuardado,
 }: {
   parada: ParadaHoy | null
   paradas: ParadaHoy[]
   materiales: Material[]
+  yaPesados: (p: ParadaHoy) => number[]
   onCerrar: () => void
   onGuardado: (texto: string) => void
 }) {
@@ -254,20 +274,21 @@ function Pesaje({
   const [error, setError] = useState<string | null>(null)
   const [porConfirmar, setPorConfirmar] = useState<string | null>(null)
 
-  // propone el primer material que declaró el vecino
+  // propone el primer material declarado por el vecino que todavía no se pesó
   useEffect(() => {
     if (!elegida || idMaterial !== '') return
-    const primero = elegida.materiales?.split(', ')[0]
-    const m = materiales.find((x) => x.nombre === primero)
+    const ya = yaPesados(elegida)
+    const declarados = elegida.materiales?.split(', ') ?? []
+    const m = materiales.find((x) => declarados.includes(x.nombre) && !ya.includes(x.id_material))
     if (m) setIdMaterial(m.id_material)
-  }, [elegida, materiales, idMaterial])
+  }, [elegida, materiales, idMaterial, yaPesados])
 
   const buscarCodigo = useCallback(
     (texto: string) => {
       const p = paradas.find((x) => x.codigo_qr.toLowerCase() === texto.trim().toLowerCase())
       setEscaneando(false)
       if (!p) return setError('Este código no está en tu ruta de hoy.')
-      if (p.estado_parada !== 'pendiente') return setError('Esta parada ya fue atendida.')
+      if (p.estado_parada === 'no_atendida') return setError('Esta parada se marcó como no atendida.')
       setError(null)
       setElegida(p)
     },
@@ -278,6 +299,7 @@ function Pesaje({
     setError(null)
     if (!elegida) return setError('Escanea el QR del vecino.')
     if (idMaterial === '') return setError('Elige el material.')
+    if (yaPesados(elegida).includes(idMaterial)) return setError('Este material ya fue registrado en esta parada.')
     const r = validarPeso(peso)
     if (r.estado === 'error') return setError(r.mensaje)
     if (r.estado === 'confirmar' && !confirmado) return setPorConfirmar(r.mensaje)
@@ -323,7 +345,9 @@ function Pesaje({
               <select value={idMaterial} onChange={(e) => setIdMaterial(e.target.value ? Number(e.target.value) : '')}>
                 <option value="">Elige el material</option>
                 {materiales.map((m) => (
-                  <option key={m.id_material} value={m.id_material}>{m.nombre}</option>
+                  <option key={m.id_material} value={m.id_material}>
+                    {m.nombre}{yaPesados(elegida).includes(m.id_material) ? ' (ya pesado)' : ''}
+                  </option>
                 ))}
               </select>
             </Campo>
